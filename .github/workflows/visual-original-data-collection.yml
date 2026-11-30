@@ -1,0 +1,87 @@
+name: VISUAL original data (real rows, not papers)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/visual-original-data-collection.yml
+      - scripts/deep_learning/collect_original_data.py
+  workflow_dispatch:
+  schedule:
+    - cron: "31 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-original-data
+  cancel-in-progress: false
+
+jobs:
+  collect-original-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install parsing libraries
+        run: python -m pip install --disable-pip-version-check pandas pyarrow
+      - name: Acquire original dataset rows and files
+        env:
+          VISUAL_ORIG_RAW_DIR: deep-learning-raw-data/original-data
+          VISUAL_ORIG_MAX_FILE_BYTES: "8388608"
+          VISUAL_ORIG_MAX_TOTAL_BYTES: "209715200"
+          VISUAL_ORIG_MAX_FILES_PER_SOURCE: "2"
+          VISUAL_ORIG_ZENODO_RECORDS: "6"
+          DATA_GOV_IN_API_KEY: ${{ secrets.DATA_GOV_IN_API_KEY }}
+        run: python scripts/deep_learning/collect_original_data.py
+      - name: Verify manifest, checksums, and that real rows exist
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("deep-learning-raw-data/original-data")
+          m = json.loads((root / "manifest.json").read_text())
+          s = m["summary"]
+          files = [f for src in m["sources"] for f in (src.get("files") or [])]
+          assert files, "manifest lists no files"
+          total = 0
+          for item in files:
+              p = (root / item["path"]).resolve()
+              assert p.is_relative_to(root.resolve()), f"path escapes root: {item['path']}"
+              assert p.is_file() and p.stat().st_size == item["bytes"] > 0, item["path"]
+              assert hashlib.sha256(p.read_bytes()).hexdigest() == item["sha256"], item["path"]
+              assert item.get("license") and item.get("citation"), f"missing provenance: {item['path']}"
+              total += item["bytes"]
+          assert total == s["total_bytes"], (total, s["total_bytes"])
+
+          # The whole point of this tranche: real parsed rows, not paper metadata.
+          assert s["rows_or_records"] >= 1000, f"only {s['rows_or_records']} rows - too thin"
+          hf = next((x for x in m["sources"] if "Hugging Face" in x["source"]), None)
+          assert hf and hf["status"] == "downloaded", "Hugging Face original rows missing"
+          assert hf["details"]["datasets_ok"] >= 3, hf["details"]
+
+          parsed = [f for f in files if f["validation"].get("parse") == "ok"
+                    or f["validation"].get("zip_crc") == "ok"]
+          assert len(parsed) >= 3, "too few files actually parsed as data"
+          print("files verified:", len(files))
+          print("bytes verified:", total)
+          print("rows/records:", s["rows_or_records"])
+          print("HF datasets with real rows:", hf["details"]["datasets_ok"],
+                "/", hf["details"]["datasets_attempted"])
+          for src in m["sources"]:
+              print(f"  {src['status']:18} {src['source']}")
+          for f in files[:14]:
+              v = f["validation"]
+              print(f"    {f['path'][:70]:72} {v.get('rows') or v.get('records') or v.get('members') or 0:>7} "
+                    f"{v.get('parse') or v.get('zip_crc')}")
+          PY
+      - name: Upload original data and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-original-data-${{ github.run_id }}
+          path: deep-learning-raw-data/original-data/
+          if-no-files-found: error
+          retention-days: 90
