@@ -1,0 +1,81 @@
+name: VISUAL deep learning datasets + literature
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/visual-deep-learning-collection.yml
+      - scripts/deep_learning/collect_dl_sources.py
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-deep-learning-collection
+  cancel-in-progress: false
+
+jobs:
+  collect-deep-learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Acquire deep-learning dataset records and papers
+        env:
+          VISUAL_DL_RAW_DIR: deep-learning-raw-data/source-collections
+          VISUAL_DL_MAX_FILE_BYTES: "67108864"
+          VISUAL_DL_MAX_TOTAL_BYTES: "268435456"
+          VISUAL_DL_HF_LIMIT: "100"
+          VISUAL_DL_ARXIV_MAX: "100"
+        run: python scripts/deep_learning/collect_dl_sources.py
+      - name: Verify manifest, checksums and deep-learning records
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("deep-learning-raw-data/source-collections")
+          m = json.loads((root / "manifest.json").read_text())
+          s = m["summary"]
+          assert s["sources_ok"] >= 1, f"no deep-learning source succeeded: {s}"
+          files = [f for src in m["sources"] for f in (src.get("files") or [])]
+          assert files, "manifest lists no files"
+          total = 0
+          for item in files:
+              p = (root / item["path"]).resolve()
+              assert p.is_relative_to(root.resolve()), f"path escapes root: {item['path']}"
+              assert p.is_file() and p.stat().st_size == item["bytes"] > 0, item["path"]
+              assert hashlib.sha256(p.read_bytes()).hexdigest() == item["sha256"], item["path"]
+              assert item.get("license") and item.get("citation"), f"missing provenance: {item['path']}"
+              total += item["bytes"]
+          assert total == s["total_bytes"], (total, s["total_bytes"])
+
+          # The acceptance gate from DEEP_LEARNING_DATA_STRATEGY.md: real dataset
+          # records, not search-result metadata, and real papers.
+          hf = next((src for src in m["sources"] if "Hugging Face" in src["source"]), None)
+          ax = next((src for src in m["sources"] if "arXiv" in src["source"]), None)
+          assert hf and hf["status"] != "failed_or_blocked", "Hugging Face dataset records missing"
+          assert hf["details"]["deep_learning_records"] >= 5, hf["details"]
+          assert hf["details"]["records_with_license"] >= 1, "no licensed dataset records"
+          assert ax and ax["status"] != "failed_or_blocked", "arXiv papers missing"
+          assert ax["details"]["papers"] >= 20, ax["details"]
+
+          print("files verified:", len(files))
+          print("bytes verified:", total)
+          print("HF dataset records:", hf["details"]["records"],
+                "| deep-learning tagged:", hf["details"]["deep_learning_records"],
+                "| licensed:", hf["details"]["records_with_license"])
+          print("arXiv papers:", ax["details"]["papers"], "across", ax["details"]["categories"], "categories")
+          PY
+      - name: Upload deep-learning data and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-deep-learning-${{ github.run_id }}
+          path: deep-learning-raw-data/source-collections/
+          if-no-files-found: error
+          retention-days: 90

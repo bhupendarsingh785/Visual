@@ -1,0 +1,77 @@
+name: VISUAL chemistry + molecular collection
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/visual-chemistry-collection.yml
+      - scripts/chemistry/collect_chemistry_sources.py
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-chemistry-collection
+  cancel-in-progress: false
+
+jobs:
+  collect-chemistry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install client libraries
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Acquire molecular, materials and atomic chemistry sources
+        env:
+          VISUAL_CHEM_RAW_DIR: chemistry-raw-data/source-collections
+          VISUAL_CHEM_MAX_FILE_BYTES: "134217728"
+          VISUAL_CHEM_MAX_TOTAL_BYTES: "536870912"
+          VISUAL_CHEM_MAX_COMPOUNDS: "60"
+        run: python scripts/chemistry/collect_chemistry_sources.py
+      - name: Verify manifest, checksums and real records
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("chemistry-raw-data/source-collections")
+          m = json.loads((root / "manifest.json").read_text())
+          s = m["summary"]
+          assert s["sources_attempted"] >= 5, s
+          assert s["sources_ok"] >= 1, f"no chemistry source succeeded: {s}"
+          total = 0
+          files = [f for src in m["sources"] for f in (src.get("files") or [])]
+          assert files, "manifest lists no files"
+          for item in files:
+              p = (root / item["path"]).resolve()
+              assert p.is_relative_to(root.resolve()), f"path escapes root: {item['path']}"
+              assert p.is_file() and p.stat().st_size == item["bytes"] > 0, item["path"]
+              assert hashlib.sha256(p.read_bytes()).hexdigest() == item["sha256"], item["path"]
+              assert item.get("license") and item.get("citation"), f"missing provenance: {item['path']}"
+              total += item["bytes"]
+          assert total == s["total_bytes"], (total, s["total_bytes"])
+          # Real molecular chemistry must actually be present, not just materials.
+          names = " ".join(i["path"] for i in files)
+          assert "pubchem" in names, "PubChem records missing - molecular chemistry not covered"
+          compounds = next((src["details"].get("compound_records") for src in m["sources"]
+                            if "PubChem compound" in src["source"] and src["status"] != "failed_or_blocked"), 0)
+          print("files verified:", len(files))
+          print("bytes verified:", total)
+          print("PubChem compound records:", compounds)
+          print("sources ok:", s["sources_ok"], "/", s["sources_attempted"])
+          for src in m["sources"]:
+              print(f"  {src['status']:18} {src['source']}")
+          PY
+      - name: Upload chemistry data and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-chemistry-${{ github.run_id }}
+          path: chemistry-raw-data/source-collections/
+          if-no-files-found: error
+          retention-days: 90
