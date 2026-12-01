@@ -39,3 +39,20 @@ Run:
 PYTHONPATH=plugins/autonomous_development python -m unittest discover -s plugins/autonomous_development -p 'test_*.py' -v
 python -m compileall -q visual.py plugins
 ```
+
+
+## Verified release packaging
+
+The release engine adds:
+- dev_task_package_release: build a deterministic ZIP candidate only when the durable orchestration state is awaiting_owner_approval and the current workspace hash matches the reviewed hash.
+- dev_task_verify_release: verify the ZIP CRC, safe member paths, unique inventory, embedded/external manifest equality, per-file SHA-256 and archive SHA-256 sidecar.
+- Credential/private-key filename and content scanning, symlink rejection, and bounded file-count/file-size/total-size checks.
+- Atomic writes for the package, manifest and checksum sidecar.
+
+Artifacts are written under ~/.visual/releases/<task-id>/. Packaging does not publish, install, merge or deploy. Those actions remain owner-approval gated. The manifest and checksums establish integrity, not software correctness; project-specific tests, independent security scans and target-environment validation are still required.
+
+Run the release-engine tests:
+
+~~~bash
+PYTHONPATH=plugins/autonomous_development python -m unittest discover -s plugins/autonomous_development -p 'test_release_engine.py' -v
+~~~

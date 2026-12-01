@@ -39,6 +39,8 @@ jobs:
         run: PYTHONPATH=plugins/knowledge_base python -m unittest discover -s plugins/knowledge_base -p 'test_*.py' -v
       - name: Test Autonomous Development subsystem
         run: PYTHONPATH=plugins/autonomous_development python -m unittest discover -s plugins/autonomous_development -p 'test_*.py' -v
+      - name: Test secure release packaging
+        run: PYTHONPATH=plugins/autonomous_development python -m unittest discover -s plugins/autonomous_development -p 'test_release_engine.py' -v
 
 
   real-training-smoke:
