@@ -1,5 +1,6 @@
 """VISUAL Autonomous Development tools: durable planning, research ledger and artifact workspaces."""
 import json
+from release_engine import build_release, verify_release
 from execution_engine import run_manifest, run_profile
 from autonomous_development_engine import (
     add_research, create_task, get_task, list_artifacts, list_tasks,
@@ -91,3 +92,13 @@ def dev_orchestration_record(task_id, role, outcome, notes=""):
 @tool("Owner-only final approval after current workspace hash and review evidence are verified.", {"task_id":S("task id"),"approval_note":S("owner approval note")},risky=True)
 def dev_orchestration_approve(task_id, approval_note):
     return json.dumps(_orch_approve(task_id, approval_note, actor="owner", home=globals().get("HOME")), ensure_ascii=False)
+
+
+@tool("Reviewed development task ka deterministic ZIP release candidate banao; current Tester/Security Reviewer evidence aur workspace hash required hain.")
+def dev_task_package_release(task_id):
+    return json.dumps(build_release(task_id, globals().get("HOME")), ensure_ascii=False, indent=2)
+
+
+@tool("Pehle se bane release ZIP, embedded manifest, file hashes, CRC aur SHA-256 sidecar verify karo.")
+def dev_task_verify_release(task_id):
+    return json.dumps(verify_release(task_id, globals().get("HOME")), ensure_ascii=False, indent=2)
