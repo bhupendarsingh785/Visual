@@ -217,7 +217,25 @@ def verify_release(task_id, home=None):
                     errors.append("duplicate ZIP member names")
                 if len(infos) > _MAX_FILES + 1:
                     errors.append("ZIP member count exceeds limit")
-                if zf.testzip() is not None:
+                # Bound archive expansion before testzip() reads/decompresses members.
+                preflight_total = 0
+                preflight_ok = True
+                for info in infos:
+                    if not _safe_member(info.filename):
+                        errors.append("unsafe ZIP member path: " + info.filename[:160])
+                        preflight_ok = False
+                    if info.file_size > _MAX_FILE_BYTES:
+                        errors.append("ZIP member exceeds size limit: " + info.filename[:160])
+                        preflight_ok = False
+                    preflight_total += info.file_size
+                    if preflight_total > _MAX_TOTAL_BYTES + 1024 * 1024:
+                        errors.append("ZIP uncompressed size exceeds limit")
+                        preflight_ok = False
+                        break
+                    if info.file_size and (info.compress_size == 0 or info.file_size / max(1, info.compress_size) > 500):
+                        errors.append("suspicious ZIP compression ratio: " + info.filename[:160])
+                        preflight_ok = False
+                if preflight_ok and zf.testzip() is not None:
                     errors.append("ZIP CRC check failed")
                 if names.count("RELEASE-MANIFEST.json") != 1:
                     errors.append("embedded release manifest missing or duplicated")
